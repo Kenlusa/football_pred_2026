@@ -215,6 +215,30 @@ def _summarize_venue_history(
     return out
 
 
+def _new_deque_20() -> deque:
+    return deque(maxlen=20)
+
+
+def _new_deque_12() -> deque:
+    return deque(maxlen=12)
+
+
+def _new_league_stats() -> dict[str, float]:
+    return {"n": 0.0, "goals": 0.0, "home_goals": 0.0, "home_win": 0.0, "yellows": 0.0, "reds": 0.0, "fouls": 0.0}
+
+
+def _new_ref_stats() -> dict[str, float]:
+    return {
+        "n": 0.0, "yellows": 0.0, "reds": 0.0, "fouls": 0.0,
+        "goals": 0.0, "home_win": 0.0, "h_y": 0.0, "a_y": 0.0,
+        "n_cards": 0.0, "n_fouls": 0.0,
+    }
+
+
+def _new_mgr_stats() -> dict[str, float]:
+    return {"n": 0.0, "pts": 0.0, "gf": 0.0, "ga": 0.0}
+
+
 class FeatureStateTracker:
     """
     Maintains strictly chronological match, Elo, league table, H2H, referee, and manager state.
@@ -222,6 +246,8 @@ class FeatureStateTracker:
     """
 
     def __init__(self, cfg: dict[str, Any]):
+        from functools import partial
+
         f_cfg = cfg["features"]
         self.rolling_windows: list[int] = list(f_cfg.get("rolling_windows", [3, 5, 10, 20]))
         self.venue_windows: list[int] = list(f_cfg.get("venue_windows", [5, 10]))
@@ -240,25 +266,21 @@ class FeatureStateTracker:
         )
 
         max_hist = max(self.rolling_windows + [30])
-        self.team_hist: dict[str, deque] = defaultdict(lambda: deque(maxlen=max_hist))
-        self.team_home_hist: dict[str, deque] = defaultdict(lambda: deque(maxlen=20))
-        self.team_away_hist: dict[str, deque] = defaultdict(lambda: deque(maxlen=20))
-        self.team_dates: dict[str, deque] = defaultdict(lambda: deque(maxlen=20))
+        self.team_hist: dict[str, deque] = defaultdict(partial(deque, maxlen=max_hist))
+        self.team_home_hist: dict[str, deque] = defaultdict(_new_deque_20)
+        self.team_away_hist: dict[str, deque] = defaultdict(_new_deque_20)
+        self.team_dates: dict[str, deque] = defaultdict(_new_deque_20)
 
         # League table: (league, season) -> team -> [pts, gf, ga, played]
         self.tables: dict[tuple[str, str], dict[str, list[float]]] = defaultdict(dict)
         # League baseline averages (for Empirical-Bayes shrinkage & Elo attack/defense)
-        self.league_stats: dict[str, dict[str, float]] = defaultdict(
-            lambda: {"n": 0.0, "goals": 0.0, "home_goals": 0.0, "home_win": 0.0, "yellows": 0.0, "reds": 0.0, "fouls": 0.0}
-        )
+        self.league_stats: dict[str, dict[str, float]] = defaultdict(_new_league_stats)
         # H2H: (min_team, max_team) -> deque of (date, home_team, hg, ag)
-        self.h2h: dict[tuple[str, str], deque] = defaultdict(lambda: deque(maxlen=12))
+        self.h2h: dict[tuple[str, str], deque] = defaultdict(_new_deque_12)
         # Referee stats: ref -> sums
-        self.ref_stats: dict[str, dict[str, float]] = defaultdict(
-            lambda: {"n": 0.0, "yellows": 0.0, "reds": 0.0, "fouls": 0.0, "goals": 0.0, "home_win": 0.0, "h_y": 0.0, "a_y": 0.0, "n_cards": 0.0, "n_fouls": 0.0}
-        )
+        self.ref_stats: dict[str, dict[str, float]] = defaultdict(_new_ref_stats)
         # Manager stats & tenure
-        self.mgr_stats: dict[str, dict[str, float]] = defaultdict(lambda: {"n": 0.0, "pts": 0.0, "gf": 0.0, "ga": 0.0})
+        self.mgr_stats: dict[str, dict[str, float]] = defaultdict(_new_mgr_stats)
         self.team_mgr_tenure: dict[str, tuple[str, pd.Timestamp, int]] = {}  # team -> (mgr, start_date, matches)
         # Known team venues & metadata (for inference fallback!)
         self.team_coords: dict[str, tuple[float, float]] = {}
