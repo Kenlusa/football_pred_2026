@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data & Model Artifacts (downloaded/generated in Colab or locally)
+data/raw/
+data/processed/
+data/cache/
+models/*.pkl
+models/*.joblib
+models/*.pt
+models/*.cbm
+models/*.json
+models/*.ubj
+models/football_pred_bundle/
+artifacts/
+*.zip
+*.parquet
+*.csv.gz
+
+# Keep example templates & fixtures tracked
+!examples/*.csv
+!examples/*.json
+
+# Secrets & OS
+.env
+.DS_Store
+Thumbs.db
+*.log
+catboost_info/

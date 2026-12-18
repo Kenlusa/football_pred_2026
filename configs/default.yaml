@@ -1,0 +1,176 @@
+# ==============================================================================
+# Football Prediction Model Configuration (football_pred_2026)
+# ==============================================================================
+
+project:
+  name: football_pred_2026
+  seed: 42
+  data_dir: data
+  raw_dir: data/raw
+  processed_dir: data/processed
+  model_dir: models/football_pred_bundle
+  reports_dir: artifacts/reports
+
+# ------------------------------------------------------------------------------
+# Data Sources (All open-source, cached locally, graceful fallback on failures)
+# ------------------------------------------------------------------------------
+data:
+  # football-data.co.uk division codes:
+  #   E0=Premier League, E1=Championship, SP1=La Liga, D1=Bundesliga,
+  #   I1=Serie A, F1=Ligue 1, N1=Eredivisie, P1=Primeira Liga,
+  #   B1=Belgian Pro League, T1=Turkish Super Lig, SC0=Scottish Premiership
+  leagues:
+    - E0
+    - E1
+    - SP1
+    - D1
+    - I1
+    - F1
+    - N1
+    - P1
+    - B1
+    - T1
+    - SC0
+
+  # Seasons in football-data.co.uk mmz4281 format ("1415" = 2014/15)
+  seasons:
+    - "1415"
+    - "1516"
+    - "1617"
+    - "1718"
+    - "1819"
+    - "1920"
+    - "2021"
+    - "2122"
+    - "2223"
+    - "2324"
+    - "2425"
+    - "2526"
+    - "2627"
+
+  sources:
+    football_data_uk: true      # Core matches, refs, match stats, betting odds
+    transfermarkt_r2: true      # Players, lineups, valuations, managers, stadiums, attendance
+    understat_xg: true          # Expected Goals (xG/xGA) for Top 5 leagues (optional/safe)
+    stadium_coordinates: true   # GPS lat/lon -> Haversine away travel distance
+    clubelo_live: false         # Optional live ClubElo fetch during inference
+
+  transfermarkt:
+    # Public Cloudflare R2 mirror of dcaribou/transfermarkt-datasets
+    base_url: "https://pub-e682421888d945d684bcae8890b0ec20.r2.dev/data"
+    # Map football-data.co.uk division codes -> Transfermarkt competition IDs
+    competition_map:
+      E0: GB1
+      SP1: ES1
+      D1: L1
+      I1: IT1
+      F1: FR1
+      N1: NL1
+      P1: PO1
+      B1: BE1
+      T1: TR1
+      SC0: SC1
+    # Only keep Transfermarkt records from this year onward to keep memory/time fast in Colab
+    min_year: 2014
+    include_lineups: true
+    include_appearances: true
+    include_valuations: true
+
+  understat:
+    league_map:
+      E0: EPL
+      SP1: La_Liga
+      D1: Bundesliga
+      I1: Serie_A
+      F1: Ligue_1
+    min_season: 2014
+    max_season: 2026
+
+  stadium_csv_url: "https://raw.githubusercontent.com/jokecamp/FootballData/master/other/stadiums-with-GPS-coordinates.csv"
+
+  # Minimum fuzzy-match similarity (0-100) for auto-mapping team names across sources
+  team_match_threshold: 84
+
+# ------------------------------------------------------------------------------
+# Feature Engineering (Strictly chronological, zero data leakage)
+# ------------------------------------------------------------------------------
+features:
+  rolling_windows: [3, 5, 10, 20]
+  venue_windows: [5, 10]
+  ewm_spans: [5, 12]
+  h2h_window: 5
+
+  elo:
+    initial_rating: 1500.0
+    k_factor: 20.0
+    home_advantage: 65.0
+    mov_adjustment: true        # Margin-of-victory multiplier (World Football Elo style)
+    season_regression: 0.20     # Regress toward league mean between seasons
+
+  referee:
+    prior_strength: 10.0        # Empirical-Bayes shrinkage weight toward league average
+
+  manager:
+    prior_strength: 8.0
+
+  dixon_coles:
+    enabled: true
+    xi: 0.002                   # Exponential time-decay (per day) ~ 1 year half-life
+    min_history_days: 180
+    refit_interval_days: 30     # Refit expanding DC ratings every 30 days for speed & zero leakage
+
+  player_rolling_games: 10
+  fatigue_days: [7, 14, 30]
+
+# ------------------------------------------------------------------------------
+# Training, Validation & Ensembling
+# ------------------------------------------------------------------------------
+training:
+  # Chronological splits (NO random K-fold to prevent future leakage!)
+  val_start_date: "2024-07-01"
+  test_start_date: "2025-07-01"
+
+  # Train BOTH:
+  #   "pure"   -> No betting odds features (pure football intelligence)
+  #   "market" -> All features including de-vigged pre-match market odds
+  tracks:
+    - pure
+    - market
+
+  # Models to include in ensemble
+  models:
+    lightgbm: true
+    xgboost: true
+    catboost: true
+    neural_net: true            # PyTorch Residual MLP + Entity Embeddings (uses GPU if available)
+    dixon_coles_feature: true   # Statistical baseline + stacked feature
+
+  # Optional Optuna hyperparameter tuning for LightGBM
+  optuna:
+    enabled: false
+    n_trials: 25
+
+  # Multi-task secondary targets
+  train_goals_model: true       # Poisson regression for home_goals & away_goals
+  train_over25_model: true      # Binary classifier for Over 2.5 goals
+  train_btts_model: true        # Binary classifier for Both Teams To Score
+
+  # Probability calibration method: "isotonic", "temperature", or "none"
+  calibration: temperature
+
+  # PyTorch NN settings
+  neural_net:
+    epochs: 40
+    batch_size: 256
+    lr: 0.001
+    weight_decay: 0.0005
+    hidden_dims: [256, 128, 64]
+    dropout: 0.30
+    patience: 8
+
+  # Value betting backtest settings (strictly out-of-sample test set)
+  backtest:
+    min_edge: 0.03              # Minimum (model_prob - implied_prob) to flag a bet
+    kelly_fraction: 0.25        # Quarter-Kelly sizing
+    max_stake_fraction: 0.05    # Cap per-match stake at 5% of bankroll
+    initial_bankroll: 1000.0
